@@ -18,13 +18,25 @@ class FacetQueryBuilder {
      */
     public function setTextQuery(string $text, array $fields): self {
         if ($text !== '') {
-            $this->must[] = [
-                "query_string" => [
-                    "query" => "*{$text}*",
-                    "fields" => $fields,
-                    "default_operator" => "OR"
-                ]
-            ];
+            // If string contains spaces, use multi_match
+            if (str_contains($text, ' ')) {
+                $this->must[] = [
+                    "multi_match" => [
+                        "query" => $text,
+                        "fields" => $fields,
+                        "type" => "best_fields",
+                        "operator" => "or"
+                    ]
+                ];
+            } else { // Single word → wildcard
+                $this->must[] = [
+                    "query_string" => [
+                        "query" => "*{$text}*",
+                        "fields" => $fields,
+                        "default_operator" => "OR"
+                    ]
+                ];
+            }
         }
         return $this;
     }

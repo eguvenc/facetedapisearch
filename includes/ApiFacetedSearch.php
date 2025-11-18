@@ -8,7 +8,14 @@ class ApiFacetedSearch extends ApiBase {
 
     public function execute() {
         $params = $this->extractRequestParams();
-        
+        if (!empty($params['suggest'])) {
+            $this->executeSuggest($params);
+        } else {
+            $this->executeFacetSearch($params);
+        }
+    }
+    
+    private function executeFacetSearch($params) {
         $index = trim($this->getConfig()->get('ElasticsearchIndexName'));
         $esUrlBase = rtrim($this->getConfig()->get('ElasticsearchBaseUrl'), '/');
         $esUrl = $esUrlBase . "/" . $index . "/_search";
@@ -19,22 +26,18 @@ class ApiFacetedSearch extends ApiBase {
         $params['terms'] = json_decode($this->getRequest()->getVal('terms'), true) ?: [];
         $params['dates'] = json_decode($this->getRequest()->getVal('dates'), true) ?: [];
         $params['facets'] = json_decode($this->getRequest()->getVal('facets'), true) ?: [];
-        $params['textFields'] = json_decode($this->getRequest()->getVal('textFields'), true) ?: ['wbfs_P1', 'wbfs_P2'];
+        $params['textFields'] = json_decode($this->getRequest()->getVal('textFields'), true) ?: ['wbfs_P1','wbfs_P2'];
 
-        // TERM filters (e.g. P5=Q2)
+        // TERM filters
         $termFilters = [];
-        if (!empty($params['terms'])) {
-            foreach ($params['terms'] as $k => $v) {
-                $termFilters[$k] = $v;
-            }
+        foreach ($params['terms'] as $k => $v) {
+            $termFilters[$k] = $v;
         }
 
-        // DATE filtreleri
+        // DATE filters
         $dateFilters = [];
-        if (!empty($params['dates'])) {
-            foreach ($params['dates'] as $prop => $range) {
-                $dateFilters[$prop] = $range; // gte / lte
-            }
+        foreach ($params['dates'] as $prop => $range) {
+            $dateFilters[$prop] = $range;
         }
 
         // FACET alanları
@@ -48,7 +51,7 @@ class ApiFacetedSearch extends ApiBase {
         $sortField = $params['sortField'] ?? null;
         $sortOrder = $params['sortOrder'] ?? 'asc';
 
-        // Query builder
+        // Query builder (mevcut FacetQueryBuilder kullanılıyor)
         $builder = new FacetQueryBuilder();
         $builder->setTextQuery($searchText, $params['textFields']);
         $builder->setTermFilters($termFilters);
@@ -61,24 +64,10 @@ class ApiFacetedSearch extends ApiBase {
         }
 
         $esQuery = $builder->build();
+        $data = $this->callElastic($esUrl, $esQuery);
 
-        // Elasticsearch çağrısı
-        $ch = curl_init($esUrl);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
-        curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($esQuery));
-        $response = curl_exec($ch);
-        curl_close($ch);
-
-        $data = json_decode($response, true);
-
-        // echo json_encode($esQuery)."<br><br>";
-        // print_r($data); // debug    
-        // die;
-
-        $results = $data['hits']['hits'] ?? [];
         $hits = [];
-        foreach ($results as $hit) {
+        foreach ($data['hits']['hits'] ?? [] as $hit) {
             $hits[] = $hit['_source'];
         }
 
@@ -89,35 +78,81 @@ class ApiFacetedSearch extends ApiBase {
         ]);
     }
 
+    private function executeSuggest($params) {
+        $index = trim($this->getConfig()->get('ElasticsearchIndexName'));
+        $esUrlBase = rtrim($this->getConfig()->get('ElasticsearchBaseUrl'), '/');
+        $esUrl = $esUrlBase . "/" . $index . "/_search";
+
+        $searchText = $params['query'] ?? '';
+        if (!$searchText) {
+            $this->getResult()->addValue(null, $this->getModuleName(), ['suggestions' => []]);
+            return;
+        }
+
+        $esQuery = [
+            'suggest' => [
+                'p1-suggest' => [
+                    'prefix' => $searchText,
+                    'completion' => [
+                        'field' => 'wbfs_P1_suggest',
+                        'size' => 10
+                    ]
+                ]
+            ]
+        ];
+
+        $data = $this->callElastic($esUrl, $esQuery);
+
+        $suggestions = [];
+        if (isset($data['suggest']['p1-suggest'][0]['options'])) {
+            foreach ($data['suggest']['p1-suggest'][0]['options'] as $option) {
+                $suggestions[] = $option['text'];
+            }
+        }
+
+        $this->getResult()->addValue(null, $this->getModuleName(), ['suggestions' => $suggestions]);
+    }
+
+    private function callElastic($url, $query) {
+        $ch = curl_init($url);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
+        curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($query));
+        $response = curl_exec($ch);
+        curl_close($ch);
+        return json_decode($response, true);
+    }
+
     public function getAllowedParams() {
         return [
             'type' => [
-                'default' => 'Q2',
                 'type' => 'string',
-                'description' => 'Item type filter (e.g. Q2)'
+                'default' => 'Q2'
             ],
             'query' => [
                 'type' => 'string',
-                'description' => 'Faceted search query string'
+                'description' => 'Search query string / suggest prefix'
+            ],
+            'suggest' => [
+                'type' => 'boolean',
+                'default' => false,
+                'description' => 'If true, run autocomplete suggestion'
             ],
             'textFields' => [
-                'type' => 'string',
-                'description' => 'Normal text search fields as JSON array'
+                'type' => 'string'
             ],
             'terms' => [
-                'type' => 'string',
-                'description' => 'Facet term filters (e.g. P5=Q2)',
+                'type' => 'string'
             ],
             'dates' => [
-                'type' => 'string',
+                'type' => 'string'
             ],
             'facets' => [
-                'type' => 'string',
-                'description' => 'Facet fields as JSON array, used for aggregations',
+                'type' => 'string'
             ],
             'page' => [
                 'type' => 'integer',
-                'default' => 1,
+                'default' => 1
             ],
             'limit' => [
                 'type' => 'integer',

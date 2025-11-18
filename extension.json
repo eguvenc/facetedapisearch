@@ -5,13 +5,12 @@
   "description": "Custom API module for querying Faceted Search indices from Elasticsearch.",
   "type": "extension",
   "AutoloadNamespaces": {
-    "FacetedApiSearch\\": "includes/"
+      "FacetedApiSearch\\": "includes/"
   },
   "MessagesDirs": {
     "FacetedApiSearch": ["i18n"]
   },
   "ResourceModules": {},
-  "Hooks": {},
   "APIModules": {
     "facetedsearch": "FacetedApiSearch\\ApiFacetedSearch"
   },
